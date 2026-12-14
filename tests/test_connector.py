@@ -2,6 +2,7 @@ import json
 import unittest
 from importlib.util import find_spec
 from io import BytesIO
+from pathlib import Path
 
 from openpyxl import load_workbook
 
@@ -39,7 +40,7 @@ class ConnectorTest(unittest.TestCase):
     def test_preview_can_switch_layout_without_reimporting(self):
         from streamlit.testing.v1 import AppTest
 
-        app = AppTest.from_file("app.py")
+        app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"))
         app.session_state["report"] = build_report([race_results(), race_splits()])
         app.run(timeout=20)
         self.assertFalse(app.exception)
