@@ -5,7 +5,7 @@ import json
 import re
 import unicodedata
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import time, timedelta
 from io import BytesIO, StringIO
 from pathlib import Path
@@ -125,6 +125,15 @@ def csv_rows(text):
     return [[cell.strip() for cell in row] for row in csv.reader(StringIO(text))]
 
 
+def stroke_rate(value):
+    """Keep missing or unrecorded stroke rates blank without losing the split."""
+    try:
+        rate = float(value)
+    except (ValueError, TypeError):
+        return None
+    return int(rate) if rate.is_integer() and rate > 0 else None
+
+
 def split_text(rows):
     groups = {}
     current = None
@@ -148,7 +157,7 @@ def split_text(rows):
         if marker <= 0 or marker in groups[current]:
             raise ValueError(f"Invalid or duplicate split marker {marker}")
         groups[current][marker] = Split(marker, as_seconds(seconds), as_seconds(pace),
-                                        int(rate) if rate else None, int(heart_rate) if heart_rate else None)
+                                        stroke_rate(rate), int(heart_rate) if heart_rate else None)
     if not groups:
         raise ValueError("No split records found")
     return groups
@@ -175,7 +184,7 @@ def parse_timing(source):
                 if marker <= 0 or marker in intervals:
                     raise ValueError(f"Invalid or duplicate split marker for {name}")
                 intervals[marker] = Split(marker, int(split["split_time"]) / 10,
-                                          as_seconds(split["split_avg_pace"]), split.get("split_stroke_rate"))
+                                          as_seconds(split["split_avg_pace"]), stroke_rate(split.get("split_stroke_rate")))
             entries.append(Entry(category, name, str(participant.get("affiliation") or "").strip(),
                                  seconds, status, rank, source.name, heat, participant.get("lane"),
                                  distance or None, splits=intervals))
@@ -307,6 +316,16 @@ def merge_heat(group, issues):
                 or not same_time(entry.splits[m].pace, intervals[m].pace)
                 for m in entry.splits.keys() & intervals.keys())):
             issues.append((split_group[2], f"Split TXT differs from JSON for {entry.name}. The report uses JSON splits."))
+        else:
+            for marker, split in entry.splits.items():
+                txt_rate = intervals[marker].rate
+                if txt_rate is None:
+                    continue
+                if split.rate is None:
+                    entry.splits[marker] = replace(split, rate=txt_rate)
+                elif split.rate != txt_rate:
+                    issues.append((split_group[2], f"Stroke rate differs for {entry.name} at {marker} m. "
+                                   f"Using JSON ({split.rate} spm) over TXT ({txt_rate} spm)."))
     return timing
 
 

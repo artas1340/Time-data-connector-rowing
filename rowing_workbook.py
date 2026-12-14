@@ -10,11 +10,21 @@ def split_markers(rows):
     return sorted({marker for row in rows if row.timing for marker in row.timing.splits})
 
 
-def workbook_bytes(rows, report, category):
+def split_columns(rows, include_rates):
+    """Return each interval's pace and optional stroke rate in display order."""
+    columns = []
+    for marker in split_markers(rows):
+        columns.append((marker, f"{marker:,} m", "time"))
+        if include_rates:
+            columns.append((marker, f"{marker:,} m (spm)", "rate"))
+    return columns
+
+
+def workbook_bytes(rows, report, category, include_rates=False):
     target = BytesIO()
     with xlsxwriter.Workbook(target, {"in_memory": True, "strings_to_formulas": False,
                                      "strings_to_urls": False}) as book:
-        write_results(book, rows, category)
+        write_results(book, rows, category, include_rates)
         write_audit(book, rows, report)
     return target.getvalue()
 
@@ -26,6 +36,7 @@ def styles(book):
         "body": book.add_format(base | {"font_color": "#2A4151"}),
         "time": book.add_format(base | {"num_format": "[m]:ss.000"}),
         "seconds": book.add_format(base | {"num_format": "0.000"}),
+        "rate": book.add_format(base | {"num_format": "0", "font_color": "#155E65"}),
         "section": book.add_format(base | {"bold": True, "bg_color": "#DDF0EE", "font_color": "#153349"}),
     }
 
@@ -38,15 +49,15 @@ def setup_sheet(sheet):
     sheet.set_default_row(17)
 
 
-def write_results(book, rows, category):
+def write_results(book, rows, category, include_rates=False):
     sheet = book.add_worksheet("Results")
     fmt = styles(book)
     setup_sheet(sheet)
-    markers = split_markers(rows)
+    intervals = split_columns(rows, include_rates)
     columns = ["Club", "Athlete / Crew", "Birth year", "ČVS athlete ID", "Category", "Place",
                "Finish time", "Finish time (s)"]
     headers = [{"header": label} for label in columns]
-    headers.extend({"header": f"{marker:,} m", "format": fmt["time"]} for marker in markers)
+    headers.extend({"header": label, "format": fmt[kind]} for _, label, kind in intervals)
     headers.append({"header": "Avg. pace / 500 m", "format": fmt["time"]})
     pace_col = len(headers)
     headers[6]["format"] = fmt["time"]
@@ -56,16 +67,17 @@ def write_results(book, rows, category):
     sheet.merge_range(4, 1, 4, min(pace_col, 8),
                       f"{len(rows)} results · {counted} finished · {len(rows) - counted} other statuses", fmt["body"])
     sheet.merge_range(5, 1, 5, 8, "Category results", fmt["section"])
-    if markers:
-        if len(markers) > 1:
-            sheet.merge_range(5, 9, 5, pace_col - 1, "500 m pace by interval end distance", fmt["section"])
+    if intervals:
+        if len(intervals) > 1:
+            label = "Pace / 500 m and stroke rate (spm)" if include_rates else "500 m pace by interval end distance"
+            sheet.merge_range(5, 9, 5, pace_col - 1, label, fmt["section"])
         else:
             sheet.write(5, 9, "Split pace", fmt["section"])
     sheet.write(5, pace_col, "Full race", fmt["section"])
     for column, width in enumerate((11, 30, 12, 17, 15, 11, 16, 16), 1):
         sheet.set_column(column, column, width)
-    if markers:
-        sheet.set_column(9, pace_col - 1, 12)
+    for column, (_, _, kind) in enumerate(intervals, 9):
+        sheet.set_column(column, column, 18 if kind == "rate" else 12)
     sheet.set_column(pace_col, pace_col, 19)
     sheet.add_table(6, 1, 6 + len(rows), pace_col, {"name": "RowingResults", "style": "Table Style Medium 2",
                                                    "columns": headers})
@@ -81,10 +93,13 @@ def write_results(book, rows, category):
         sheet.write_number(row_index, 7, result.seconds / 86400, fmt["time"])
         finish_cell = xl_rowcol_to_cell(row_index, 7)
         sheet.write_formula(row_index, 8, f"={finish_cell}*86400", fmt["seconds"], result.seconds)
-        for column, marker in enumerate(markers, 9):
+        for column, (marker, _, kind) in enumerate(intervals, 9):
             split = timing.splits.get(marker) if timing else None
-            if split:
-                sheet.write_number(row_index, column, split.pace / 86400, fmt["time"])
+            if split is None:
+                continue
+            value = split.rate if kind == "rate" else split.pace / 86400
+            if value is not None:
+                sheet.write_number(row_index, column, value, fmt[kind])
         distance = result.distance or (timing.distance if timing else None)
         if distance:
             sheet.write_formula(row_index, pace_col, f"={finish_cell}*500/{distance}", fmt["time"],

@@ -6,7 +6,9 @@ Convert indoor rowing timing exports and official results into a consistent Exce
 
 1. Upload the ErgoRace `*.json`, `* Results.txt` and `* Splits Data.txt` exports for one competition. Upload one file of each type per heat. Keep a common filename prefix for matching text exports to a heat, such as `DCI - RA`.
 2. Add the official results workbook, the Sportis workbook or the ČVS registry CSV if available. The official importer recognizes the category-sheet layout with the `Klub` and `Posádka` header row. The Sportis importer recognizes the headerless `sportis` results sheet.
-3. Select **Process files**, choose one category or **All categories**, check the source audit and select **Download Excel**.
+3. Select **Process files** and choose one category or **All categories**.
+4. With split data available, **Include stroke rate after each split (spm)** is selected by default. Each pace is followed by strokes per minute for the same interval. For example, the 200 m pair covers 100–200 m when the splits are 100 m long. Missing rates stay blank. Clear the checkbox for the original pace-only layout.
+5. Check the preview and source audit, then select **Download Excel**.
 
 The **Results** sheet follows the DCI reference workbook. It includes club, athlete or crew, birth year, athlete ID, category, placement, finish time, split pace by distance and overall pace per 500 m. The **Sources & Checks** sheet records the input sources, heat placements, differences between split totals and timing finishes, and the results of Sportis and registry comparisons. Split columns are based on the distances present in the input.
 

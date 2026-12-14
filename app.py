@@ -9,7 +9,7 @@ import streamlit as st
 from openpyxl.utils.exceptions import InvalidFileException
 
 from rowing_data import Source, build_report, format_time, select_category
-from rowing_workbook import split_markers, workbook_bytes
+from rowing_workbook import split_columns, workbook_bytes
 
 
 EXCEL_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -19,8 +19,8 @@ def source(upload):
     return Source(upload.name, upload.getvalue()) if upload is not None else None
 
 
-def preview(rows):
-    markers = split_markers(rows)
+def preview(rows, include_rates=False):
+    intervals = split_columns(rows, include_rates)
     records = []
     for row in rows:
         result, timing = row.result, row.timing
@@ -36,11 +36,19 @@ def preview(rows):
             "Finish time": format_time(result.seconds),
             "Finish time (s)": result.seconds,
         }
-        values.update({f"{marker:,} m": format_time(timing.splits[marker].pace)
-                       if timing and marker in timing.splits else "" for marker in markers})
+        for marker, label, kind in intervals:
+            split = timing.splits.get(marker) if timing and result.seconds is not None else None
+            if kind == "rate":
+                values[label] = split.rate if split else None
+            else:
+                values[label] = format_time(split.pace) if split else ""
         values["Avg. pace / 500 m"] = format_time(pace, 3)
         records.append(values)
-    return pd.DataFrame(records)
+    frame = pd.DataFrame(records)
+    for _, label, kind in intervals:
+        if kind == "rate":
+            frame[label] = frame[label].astype("Int64")
+    return frame
 
 
 def main():
@@ -87,9 +95,20 @@ def main():
                                     (len(rows), finished, intervals), strict=True):
         column.metric(label, value)
 
+    include_rates = False
+    if intervals:
+        include_rates = st.checkbox(
+            "Include stroke rate after each split (spm)", value=True,
+            help="Show strokes per minute next to each split pace in the preview and Excel. "
+                 "For 100 m splits, each pair covers one 100 m interval.",
+        )
+        if include_rates and not any(split.rate is not None for row in rows if row.timing
+                                     for split in row.timing.splits.values()):
+            st.info("No stroke rates were recorded. The stroke rate columns will be blank.")
+
     results, checks = st.tabs(["Results", "Source checks"])
     with results:
-        st.dataframe(preview(rows), hide_index=True)
+        st.dataframe(preview(rows, include_rates), hide_index=True)
     with checks:
         if report.issues:
             st.warning(f"{len(report.issues)} import issues")
@@ -101,7 +120,9 @@ def main():
             for row in rows
         ]), hide_index=True)
     filename = re.sub(r"[^\w-]+", "-", category.lower()).strip("-") or "results"
-    st.download_button("Download Excel", workbook_bytes(rows, report, category),
+    if include_rates:
+        filename += "-spm"
+    st.download_button("Download Excel", workbook_bytes(rows, report, category, include_rates),
                        f"rowing-{filename}.xlsx", EXCEL_MIME)
 
 
